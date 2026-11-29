@@ -6,7 +6,8 @@
 #   2. Create an org service token with the reviews:submit scope
 #      (Settings → API tokens) and store it as the BADGER_SERVICE_TOKEN
 #      Actions secret.
-#   3. Replace <commit-sha> below with the latest pinned SHA of this repo.
+#   3. The uses: line below is pinned to a commit SHA of this repo; bump it
+#      deliberately when you want template updates.
 #
 # Reviews are comment-only by default; blocking mode is a per-repo opt-in
 # in Badger once you trust the reviewer.
@@ -21,6 +22,6 @@ permissions: {}
 
 jobs:
   badger-review:
-    uses: mediusfy/badger-pr-review/.github/workflows/pr-review.yml@<commit-sha>
+    uses: mediusfy/badger-pr-review/.github/workflows/pr-review.yml@c5ce82990f64670ee599d6f98d9a6f3fd7d1c485
     secrets:
       BADGER_SERVICE_TOKEN: ${{ secrets.BADGER_SERVICE_TOKEN }}
