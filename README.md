@@ -85,7 +85,7 @@ itself; the job only reports whether the trigger was accepted:
 | HTTP | Meaning |
 |---|---|
 | 202 | Review dispatched |
-| 200 | Duplicate `request_id` — the earlier run stands (idempotent retry) |
+| 200 | Duplicate `request_id` on the same PR — the earlier run stands (idempotent retry; the same key on a different PR is a fresh review) |
 | 402 | No review credits — top up in Badger |
 | 403 | Manual triggers disabled by the repo's review policy |
 | 404 | Repo not connected in your org — connect it first |
