@@ -1,0 +1,41 @@
+# Badger PR Review for GitLab CI — copy this job into your .gitlab-ci.yml
+# (or include it by remote URL pinned to a commit SHA of this repo).
+#
+# Setup (about two minutes):
+#   1. Connect the project in Badger (Settings → Connected repositories →
+#      GitLab: project path + a group/project access token, api scope).
+#   2. Create an org service token with the reviews:submit scope and store
+#      it as the BADGER_SERVICE_TOKEN CI/CD variable (masked, protected).
+#   3. Add the job below. It runs only on merge-request pipelines.
+#
+# The review runs on Badger's infrastructure and posts discussions + an
+# approval vote to your MR. Comment-only by default; blocking is a per-repo
+# opt-in in Badger.
+
+badger-pr-review:
+  stage: test
+  image: curlimages/curl:8.10.1
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+  variables:
+    BADGER_API: https://api.badger.jocham.io
+  script:
+    - |
+      set -eu
+      # Connection identity is the project path: namespace (subgroups kept)
+      # + project slug, exactly as connected in Badger.
+      owner="${CI_PROJECT_PATH%/*}"
+      repo="${CI_PROJECT_PATH##*/}"
+      body=$(printf '{"provider":"gitlab","owner":"%s","repo":"%s","pr_number":%s,"request_id":"gl-%s"}' \
+        "$owner" "$repo" "$CI_MERGE_REQUEST_IID" "$CI_PIPELINE_ID")
+      response=$(printf '%s' "$body" \
+        | curl -sS -X POST "$BADGER_API/api/v1/reviews/trigger" \
+            -H "Authorization: Bearer $BADGER_SERVICE_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data-binary @- -w '\n%{http_code}')
+      code="${response##*$'\n'}"
+      echo "${response%$'\n'*}"
+      case "$code" in
+        200|202) echo "Badger review accepted (HTTP $code)" ;;
+        *) echo "Badger review trigger failed (HTTP $code)"; exit 1 ;;
+      esac

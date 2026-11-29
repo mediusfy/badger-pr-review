@@ -1,0 +1,26 @@
+# Copy into your repo as .github/workflows/pr-review.yml.
+#
+# Setup (about two minutes):
+#   1. Connect this repo in Badger (GitHub App install, or Settings →
+#      Connected repositories).
+#   2. Create an org service token with the reviews:submit scope
+#      (Settings → API tokens) and store it as the BADGER_SERVICE_TOKEN
+#      Actions secret.
+#   3. Replace <commit-sha> below with the latest pinned SHA of this repo.
+#
+# Reviews are comment-only by default; blocking mode is a per-repo opt-in
+# in Badger once you trust the reviewer.
+
+name: PR Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  badger-review:
+    uses: mediusfy/badger-pr-review/.github/workflows/pr-review.yml@<commit-sha>
+    secrets:
+      BADGER_SERVICE_TOKEN: ${{ secrets.BADGER_SERVICE_TOKEN }}

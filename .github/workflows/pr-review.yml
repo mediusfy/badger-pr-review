@@ -1,0 +1,64 @@
+name: Badger PR Review (reusable)
+
+# Thin CI-native entry to Badger PR Review (ADR-0002 Decision 4 in
+# mediusfy/pr_pipeline). Call this from your repo's pull_request workflow;
+# the review itself runs on Badger's infrastructure and posts to your PR.
+# You hold ONE secret — a Badger org service token with the reviews:submit
+# scope — and no LLM keys, PATs or webhook URLs.
+#
+# Caller example (pin the SHA, never @main):
+#
+#   jobs:
+#     badger-review:
+#       uses: mediusfy/badger-pr-review/.github/workflows/pr-review.yml@<commit-sha>
+#       secrets:
+#         BADGER_SERVICE_TOKEN: ${{ secrets.BADGER_SERVICE_TOKEN }}
+#
+# Fork PRs on public repos receive no secrets; the job below skips them so
+# external contributors never see an unfixable red check.
+
+on:
+  workflow_call:
+    secrets:
+      BADGER_SERVICE_TOKEN:
+        required: true
+    inputs:
+      badger_api:
+        description: Badger API base URL.
+        type: string
+        default: https://api.badger.jocham.io
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # No GitHub permissions needed: this job only calls the Badger API.
+    permissions: {}
+    # Same-repo PRs only (fork PRs get no secrets on public repos).
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    steps:
+      - name: Trigger Badger review
+        env:
+          BADGER_API: ${{ inputs.badger_api }}
+          BADGER_TOKEN: ${{ secrets.BADGER_SERVICE_TOKEN }}
+          OWNER: ${{ github.event.pull_request.base.repo.owner.login }}
+          REPO: ${{ github.event.pull_request.base.repo.name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REQUEST_ID: gh-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          response=$(jq -n \
+            --arg owner "$OWNER" --arg repo "$REPO" \
+            --argjson pr "$PR_NUMBER" --arg rid "$REQUEST_ID" \
+            '{provider:"github",owner:$owner,repo:$repo,pr_number:$pr,request_id:$rid}' \
+            | curl -sS -X POST "$BADGER_API/api/v1/reviews/trigger" \
+                -H "Authorization: Bearer $BADGER_TOKEN" \
+                -H "Content-Type: application/json" \
+                --data-binary @- -w '\n%{http_code}')
+          code="${response##*$'\n'}"
+          body="${response%$'\n'*}"
+          echo "$body"
+          case "$code" in
+            200|202) echo "Badger review accepted (HTTP $code)" ;;
+            *) echo "::error::Badger review trigger failed (HTTP $code)"; exit 1 ;;
+          esac

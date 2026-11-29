@@ -1,0 +1,70 @@
+# Badger PR Review for Azure Pipelines — create a pipeline from this file
+# and attach it to your target branch as a Build Validation policy so it
+# runs on every PR (the pr: trigger alone does not attach it).
+#
+# Setup (about two minutes):
+#   1. Connect the repo in Badger (Settings → Connected repositories →
+#      Azure DevOps: repo URL + an Entra service principal or PAT).
+#   2. Create an org service token with the reviews:submit scope. In
+#      Pipelines → Library, create a variable group with:
+#        BadgerApi         = https://api.badger.jocham.io
+#        BadgerServiceToken = <the token>  (secret)
+#      and link it below, or set the two as pipeline variables.
+#   3. The review runs on Badger's infrastructure and posts threads + a
+#      reviewer vote to your PR. Comment-only by default.
+#
+# No OAuth-token access is needed: this pipeline only calls the Badger API.
+
+trigger: none
+
+pr:
+  branches:
+    include:
+      - '*'
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  - group: badger-pr-review
+  - name: BADGER_API
+    value: https://api.badger.jocham.io
+
+steps:
+  - bash: |
+      set -euo pipefail
+      # Connection identity is <org>/<project> + repository name, exactly
+      # as connected in Badger. Derive the org from the collection URI.
+      uri="$SYSTEM_COLLECTIONURI"
+      host="${uri#https://}"; host="${host%%/*}"
+      case "$host" in
+        dev.azure.com)
+          org="${uri#https://dev.azure.com/}"; org="${org%%/*}" ;;
+        *.visualstudio.com)
+          org="${host%%.visualstudio.com}" ;;
+        *)
+          echo "Unsupported collection host: $host"; exit 1 ;;
+      esac
+      owner="$org/$SYSTEM_TEAMPROJECT"
+      response=$(jq -n \
+        --arg owner "$owner" --arg repo "$BUILD_REPOSITORY_NAME" \
+        --argjson pr "$SYSTEM_PULLREQUEST_PULLREQUESTID" --arg rid "azdo-$BUILD_BUILDID" \
+        '{provider:"azuredevops",owner:$owner,repo:$repo,pr_number:$pr,request_id:$rid}' \
+        | curl -sS -X POST "$BADGER_API/api/v1/reviews/trigger" \
+            -H "Authorization: Bearer $BADGER_SERVICE_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data-binary @- -w '\n%{http_code}')
+      code="${response##*$'\n'}"
+      echo "${response%$'\n'*}"
+      case "$code" in
+        200|202) echo "Badger review accepted (HTTP $code)" ;;
+        *) echo "##vso[task.logissue type=error]Badger review trigger failed (HTTP $code)"; exit 1 ;;
+      esac
+    displayName: Trigger Badger review
+    env:
+      BADGER_API: $(BADGER_API)
+      BADGER_SERVICE_TOKEN: $(BadgerServiceToken)
+      SYSTEM_COLLECTIONURI: $(System.CollectionUri)
+      SYSTEM_TEAMPROJECT: $(System.TeamProject)
+      BUILD_REPOSITORY_NAME: $(Build.Repository.Name)
+      SYSTEM_PULLREQUEST_PULLREQUESTID: $(System.PullRequest.PullRequestId)
