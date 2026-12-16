@@ -24,7 +24,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(len(checkouts), 1)
         checkout = checkouts[0]['with']
         self.assertEqual(checkout['repository'], 'mediusfy/pr_pipeline')
-        self.assertRegex(checkout['ref'], r'^[0-9a-f]{40}$')
+        self.assertEqual(checkout['ref'], 'ce25ac0e6cc7b039ee535ad00f355e0d092258bd')
+        self.assertIn(checkout['ref'][:7], (ROOT / 'README.md').read_text())
+        self.assertEqual(jobs['create']['steps'][0]['with']['name'], jobs['cleanup']['steps'][0]['env']['REVIEW_RUNNER_NAME'])
+        caller = yaml.safe_load((ROOT / '.github/workflows/review.yml').read_text())
+        self.assertIn('pull_request', caller[True])
         self.assertFalse(checkout['persist-credentials'])
         tokens = [s['with'] for s in steps if s.get('uses', '').startswith('actions/create-github-app-token@')]
         self.assertEqual(len(tokens), 2)
@@ -42,7 +46,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(jobs['cleanup']['runs-on'], jobs['create']['runs-on'])
         self.assertEqual(jobs['create']['runs-on'], 'launcher')
         self.assertIn('github.event.repository.private &&', jobs['create']['if'])
-        self.assertIn("(!github.event.repository.private || needs.create.result == 'success')", jobs['review']['if'])
+        self.assertIn("needs.create.outputs.label != ''", jobs['review']['if'])
         self.assertIn("needs.create.outputs.label || 'ubuntu-latest'", jobs['review']['runs-on'])
         self.assertIn('!cancelled()', jobs['review']['if'])
         for job in jobs.values():
@@ -54,6 +58,7 @@ class WorkflowTests(unittest.TestCase):
     def cleanup(self, mode):
         calls = []
         removed = False
+        deregistered = False
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -79,22 +84,28 @@ class WorkflowTests(unittest.TestCase):
                     self.answer(503 if mode == 'verify-fails' else 404, {})
                 elif self.path.endswith('page=1') or (mode == 'page-limit' and '/runners?' in self.path):
                     rows = [{'id': i + 100, 'name': 'another-runner'} for i in range(100)]
+                    if mode == 'page-limit':
+                        rows[0] = {'id': 9, 'name': 'pr-review-123-456-1'}
                     self.answer(200, {'runners': rows})
                 elif self.path.endswith('page=2'):
-                    self.answer(200, {'runners': [{'id': 9, 'name': 'pr-review-123-456-1'}]})
+                    self.answer(200, {'runners': [] if deregistered else [{'id': 9, 'name': 'pr-review-123-456-1'}]})
                 else:
                     self.answer(500, {})
 
             def do_DELETE(self):
-                nonlocal removed
+                nonlocal removed, deregistered
                 calls.append(('DELETE', self.path))
                 if self.path == '/cloud/servers/42':
                     removed = True
                     self.answer(202, {})
                 elif self.path.endswith('/runners/9'):
+                    if mode == 'busy':
+                        self.answer(422, {})
+                        return
                     if mode != 'absent' and not removed:
                         self.answer(500, {})
                     else:
+                        deregistered = True
                         self.answer(204, {})
                 else:
                     self.answer(500, {})
@@ -107,7 +118,8 @@ class WorkflowTests(unittest.TestCase):
             env = dict(os.environ, RUNNER_NAME='GitHub-hosted-runner', REVIEW_HCLOUD_API_ROOT=base + '/cloud', REVIEW_GITHUB_API_ROOT=base + '/github',
                        HCLOUD_TOKEN='test-only-cloud', REVIEW_RUNNER_API_TOKEN='test-only-runner',
                        REVIEW_RUNNER_NAME='pr-review-123-456-1', REVIEW_REPOSITORY='acme/widgets', NO_PROXY='127.0.0.1')
-            result = subprocess.run([sys.executable, '-c', SCRIPT], env=env,
+            script = SCRIPT.replace(' + 720', ' + 0.1').replace('time.sleep(2)', 'time.sleep(0.01)') if mode == 'busy' else SCRIPT
+            result = subprocess.run([sys.executable, '-c', script], env=env,
                                     capture_output=True, text=True, timeout=15, check=False)
         finally:
             server.shutdown()
@@ -138,6 +150,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('runner pagination limit exceeded', result.stderr)
         self.assertFalse(any(method == 'DELETE' and '/runners/' in path for method, path in calls))
+
+    def test_busy_registration_retry_stops_at_deadline(self):
+        result, calls = self.cleanup('busy')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('runner cleanup deadline exceeded', result.stderr)
+        self.assertTrue(any(method == 'DELETE' and '/runners/9' in path for method, path in calls))
 
     def test_invalid_identity_never_deletes_a_resource(self):
         for mode in ('wrong-name', 'malformed-id', 'boolean-id'):

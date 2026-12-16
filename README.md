@@ -127,7 +127,7 @@ responsible for building and testing each repository. The original customer
 `pr-review.yml` entry point is unchanged.
 
 Run `python3 -m unittest discover -s tests -v` after installing the pinned
-`requirements-dev.txt` test dependency, and run actionlint on all workflow files.
+`requirements-dev.txt` test dependency, and run `actionlint -ignore 'label "launcher" is unknown' .github/workflows/*.yml`.
 
 The wrapper trusts the pinned engine and pinned actions with the job's named
 credentials. Limit the runner-management PAT to the managed repositories and
@@ -140,3 +140,16 @@ operator SSH key. Unset means no SSH key is injected. VM names include the
 repository ID as well as the run ID and attempt, so cleanup never relies on
 run IDs being unique across repositories. CI runs actionlint as well as the
 HTTP and workflow contracts.
+
+Same-repository workflow authors are trusted with the named organization secrets,
+which are already available to these repositories. The App installation grants
+and cloud token permissions determine their actual reach; narrow target tokens
+do not constrain what a workflow author can do with the underlying secrets.
+
+A full rerun uses a new attempt name and does not recover an interrupted earlier
+teardown. To recover, first verify the original attempt has ended and its runner
+is idle, identify its exact `pr-review-REPOSITORY_ID-RUN_ID-ATTEMPT` name, delete
+only that VM in the configured Hetzner project, and confirm its server ID returns
+404 before deregistering every exact-name match in that repository's runner list
+(all pages). Record the original attempt and verification results; never remove
+a runner while its VM or review job is still active.

@@ -11,3 +11,7 @@
 - **File/module:** `.github/workflows/org-pr-review.yml`, cleanup pagination.
   **Complexity:** Cleanup deliberately fails after ten full pages instead of deregistering from a partial inventory.
   **Proposed refactoring:** Alert on registration growth and move to repository-specific runner groups or a durable cleanup worker before reaching 1000 registrations.
+
+- **File/module:** `.github/workflows/org-pr-review.yml`, interrupted cleanup.
+  **Complexity:** A full rerun creates a new attempt and does not reconcile earlier attempts; operators must use the exact-name recovery procedure in README.
+  **Proposed refactoring:** A durable reconciliation worker should retry failed teardown after verifying the original attempt has ended. Numbered GitHub pagination can also race concurrent deletions; repeated complete scans reduce leftovers but cannot provide an atomic inventory.
