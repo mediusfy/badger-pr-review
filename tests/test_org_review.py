@@ -37,6 +37,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(run['env']['PR_PIPELINE_DRY_RUN'], 'true')
         self.assertEqual(run['env']['PR_PIPELINE_CORRECTIVE_FIX_ENABLED'], 'false')
         self.assertIn('always()', jobs['cleanup']['if'])
+        cleanup_env = jobs['cleanup']['steps'][0]['env']
+        self.assertFalse(any(key.startswith(('RUNNER_', 'GITHUB_')) for key in cleanup_env))
         self.assertEqual(jobs['cleanup']['runs-on'], jobs['create']['runs-on'])
         self.assertIn("github.event.repository.private && 'launcher' || 'ubuntu-latest'",
                       jobs['cleanup']['runs-on'])
@@ -99,9 +101,9 @@ class WorkflowTests(unittest.TestCase):
         worker.start()
         base = f'http://127.0.0.1:{server.server_port}'
         try:
-            env = dict(os.environ, HCLOUD_API=base + '/cloud', GITHUB_API=base + '/github',
-                       HCLOUD_TOKEN='test-only-cloud', RUNNER_TOKEN='test-only-runner',
-                       RUNNER_NAME='pr-review-test', REPOSITORY='acme/widgets', NO_PROXY='127.0.0.1')
+            env = dict(os.environ, RUNNER_NAME='GitHub-hosted-runner', REVIEW_HCLOUD_API_ROOT=base + '/cloud', REVIEW_GITHUB_API_ROOT=base + '/github',
+                       HCLOUD_TOKEN='test-only-cloud', REVIEW_RUNNER_API_TOKEN='test-only-runner',
+                       REVIEW_RUNNER_NAME='pr-review-test', REVIEW_REPOSITORY='acme/widgets', NO_PROXY='127.0.0.1')
             result = subprocess.run([sys.executable, '-c', SCRIPT], env=env,
                                     capture_output=True, text=True, timeout=15, check=False)
         finally:

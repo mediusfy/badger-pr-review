@@ -103,12 +103,12 @@ jobs:
     steps:
       - name: Verify VM removal before deregistering every matching runner
         env:
-          HCLOUD_API: https://api.hetzner.cloud/v1
-          GITHUB_API: https://api.github.com
+          REVIEW_HCLOUD_API_ROOT: https://api.hetzner.cloud/v1
+          REVIEW_GITHUB_API_ROOT: https://api.github.com
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_RUNNER_TOKEN }}
-          RUNNER_TOKEN: ${{ secrets.HCLOUD_RUNNER_GITHUB_PAT }}
-          REPOSITORY: ${{ github.repository }}
-          RUNNER_NAME: pr-review-${{ github.run_id }}-${{ github.run_attempt }}
+          REVIEW_RUNNER_API_TOKEN: ${{ secrets.HCLOUD_RUNNER_GITHUB_PAT }}
+          REVIEW_REPOSITORY: ${{ github.repository }}
+          REVIEW_RUNNER_NAME: pr-review-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           python3 - <<'PYTHON'
           import json, os, time, urllib.error, urllib.parse, urllib.request
@@ -119,7 +119,7 @@ jobs:
 
           opener = urllib.request.build_opener(NoRedirect)
           deadline = time.monotonic() + 720
-          name = os.environ["RUNNER_NAME"]
+          name = os.environ["REVIEW_RUNNER_NAME"]
           def call(base, path, token, method="GET", absent=False):
               remaining = deadline - time.monotonic()
               if remaining <= 0:
@@ -140,7 +140,7 @@ jobs:
                   raise RuntimeError("invalid resource identity")
               return value
 
-          cloud = os.environ["HCLOUD_API"]
+          cloud = os.environ["REVIEW_HCLOUD_API_ROOT"]
           cloud_token = os.environ["HCLOUD_TOKEN"]
           servers = call(cloud, "/servers?" + urllib.parse.urlencode({"name": name}), cloud_token)["servers"]
           if not isinstance(servers, list) or len(servers) > 1:
@@ -155,9 +155,9 @@ jobs:
                   time.sleep(2)
 
           # Registration removal starts only after the VM is confirmed absent.
-          github = os.environ["GITHUB_API"]
-          github_token = os.environ["RUNNER_TOKEN"]
-          repo = os.environ["REPOSITORY"]
+          github = os.environ["REVIEW_GITHUB_API_ROOT"]
+          github_token = os.environ["REVIEW_RUNNER_API_TOKEN"]
+          repo = os.environ["REVIEW_REPOSITORY"]
           ids = []
           for page in range(1, 11):
               rows = call(github, f"/repos/{repo}/actions/runners?per_page=100&page={page}", github_token)["runners"]
