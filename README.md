@@ -118,16 +118,16 @@ read contents and write reviews only in the calling repository. Reviews start
 when a same-repository PR is ready and remain comment-only. Forks are skipped.
 
 Call the wrapper at its verified full commit SHA and pass the five named
-organization secrets in `.github/workflows/review.yml`. The review runs on a
-disposable VM; API-only provisioning and verified teardown use `launcher` for private callers
-and GitHub-hosted runners for public callers, keeping public PRs off the
-persistent organization launcher.
+organization secrets in `.github/workflows/review.yml`. Private callers use a disposable Hetzner review VM with API-only provisioning
+and verified teardown on `launcher`. Public callers use a fresh GitHub-hosted
+review worker, keeping public fork workflows away from secret-bearing
+self-hosted review machines.
 Rerun an entire failed workflow, never only its failed jobs. Existing CI remains
 responsible for building and testing each repository. The original customer
 `pr-review.yml` entry point is unchanged.
 
 Run `python3 -m unittest discover -s tests -v` after installing the pinned
-`requirements-dev.txt` test dependency, and run actionlint on both new workflows.
+`requirements-dev.txt` test dependency, and run actionlint on all workflow files.
 
 The wrapper trusts the pinned engine and pinned actions with the job's named
 credentials. Limit the runner-management PAT to the managed repositories and

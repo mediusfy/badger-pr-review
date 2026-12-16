@@ -40,8 +40,11 @@ class WorkflowTests(unittest.TestCase):
         cleanup_env = jobs['cleanup']['steps'][0]['env']
         self.assertFalse(any(key.startswith(('RUNNER_', 'GITHUB_')) for key in cleanup_env))
         self.assertEqual(jobs['cleanup']['runs-on'], jobs['create']['runs-on'])
-        self.assertIn("github.event.repository.private && 'launcher' || 'ubuntu-latest'",
-                      jobs['cleanup']['runs-on'])
+        self.assertEqual(jobs['create']['runs-on'], 'launcher')
+        self.assertIn('github.event.repository.private &&', jobs['create']['if'])
+        self.assertIn("(!github.event.repository.private || needs.create.result == 'success')", jobs['review']['if'])
+        self.assertIn("needs.create.outputs.label || 'ubuntu-latest'", jobs['review']['runs-on'])
+        self.assertIn('!cancelled()', jobs['review']['if'])
         for job in jobs.values():
             for step in job['steps']:
                 if 'uses' in step:

@@ -19,8 +19,8 @@ permissions:
 
 jobs:
   create:
-    if: ${{ github.event_name == 'pull_request' && github.repository_owner == 'mediusfy' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.event.repository.private && 'launcher' || 'ubuntu-latest' }}
+    if: ${{ github.event.repository.private && github.event_name == 'pull_request' && github.repository_owner == 'mediusfy' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: launcher
     timeout-minutes: 15
     outputs:
       label: ${{ steps.vm.outputs.label }}
@@ -45,7 +45,12 @@ jobs:
 
   review:
     needs: create
-    runs-on: ${{ needs.create.outputs.label }}
+    if: >-
+      ${{ always() && !cancelled() && github.event_name == 'pull_request' &&
+      github.repository_owner == 'mediusfy' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (!github.event.repository.private || needs.create.result == 'success') }}
+    runs-on: ${{ github.event.repository.private && needs.create.outputs.label || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - name: Initialize the disposable runner home
@@ -98,7 +103,7 @@ jobs:
   cleanup:
     needs: [create, review]
     if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), needs.create.result) }}
-    runs-on: ${{ github.event.repository.private && 'launcher' || 'ubuntu-latest' }}
+    runs-on: launcher
     timeout-minutes: 15
     steps:
       - name: Verify VM removal before deregistering every matching runner
