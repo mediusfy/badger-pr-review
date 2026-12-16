@@ -1,0 +1,196 @@
+name: Organization PR review
+
+on:
+  workflow_call:
+    secrets:
+      PR_PIPELINE_APP_ID:
+        required: true
+      PR_PIPELINE_APP_PRIVATE_KEY:
+        required: true
+      PR_PIPELINE_LITELLM_KEY:
+        required: true
+      HCLOUD_RUNNER_TOKEN:
+        required: true
+      HCLOUD_RUNNER_GITHUB_PAT:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  create:
+    if: ${{ github.event.repository.private && github.event_name == 'pull_request' && github.repository_owner == 'mediusfy' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: launcher
+    timeout-minutes: 15
+    outputs:
+      label: ${{ steps.vm.outputs.label }}
+    steps:
+      - name: Create isolated review runner
+        id: vm
+        uses: Cyclenerd/hcloud-github-runner@94a0a4aa750d832b48cc0f66d24ed56c3fe69448 # v1.4.1
+        with:
+          mode: create
+          github_token: ${{ secrets.HCLOUD_RUNNER_GITHUB_PAT }}
+          hcloud_token: ${{ secrets.HCLOUD_RUNNER_TOKEN }}
+          name: pr-review-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+          server_type: ${{ vars.HCLOUD_RUNNER_SERVER_TYPE || 'cpx32' }}
+          location: ${{ vars.HCLOUD_RUNNER_LOCATION || 'hel1' }}
+          create_wait: 30
+          image: ubuntu-24.04
+          ssh_key: ${{ vars.HCLOUD_RUNNER_SSH_KEY || 'null' }}
+          pre_runner_script: |
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ca-certificates curl git jq tar unzip xz-utils
+
+  review:
+    needs: create
+    if: >-
+      ${{ always() && !cancelled() && github.event_name == 'pull_request' &&
+      github.repository_owner == 'mediusfy' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (!github.event.repository.private || (needs.create.result == 'success' && needs.create.outputs.label != '')) }}
+    runs-on: ${{ github.event.repository.private && needs.create.outputs.label || 'ubuntu-latest' }}
+    timeout-minutes: 25
+    steps:
+      - name: Initialize the disposable runner home
+        run: |
+          review_home_path="${RUNNER_TEMP}/review-home"
+          mkdir -p "$review_home_path"
+          echo "HOME=$review_home_path" >> "$GITHUB_ENV"
+      - name: Mint read-only engine token
+        id: engine-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.PR_PIPELINE_APP_ID }}
+          private-key: ${{ secrets.PR_PIPELINE_APP_PRIVATE_KEY }}
+          owner: mediusfy
+          repositories: pr_pipeline
+          permission-contents: read
+      - name: Checkout pinned trusted review engine
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: mediusfy/pr_pipeline
+          ref: ce25ac0e6cc7b039ee535ad00f355e0d092258bd
+          token: ${{ steps.engine-token.outputs.token }}
+          persist-credentials: false
+      - name: Mint target-only review token
+        id: target-token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ secrets.PR_PIPELINE_APP_ID }}
+          private-key: ${{ secrets.PR_PIPELINE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: read
+          permission-pull-requests: write
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Install locked engine dependencies
+        run: uv sync --locked --no-build --no-install-project
+      - name: Review PR diff without executing PR code
+        env:
+          GITHUB_TOKEN: ${{ steps.target-token.outputs.token }}
+          PR_PIPELINE_GITHUB_APP_SLUG: ${{ steps.target-token.outputs.app-slug }}
+          OPENAI_API_KEY: ${{ secrets.PR_PIPELINE_LITELLM_KEY }}
+          PR_TARGET_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_PIPELINE_DRY_RUN: 'true'
+          PR_PIPELINE_CORRECTIVE_FIX_ENABLED: 'false'
+        run: uv run --no-sync --no-build python tools/run_crew.py
+
+  cleanup:
+    needs: [create, review]
+    if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), needs.create.result) }}
+    runs-on: launcher
+    timeout-minutes: 15
+    steps:
+      - name: Verify VM removal before deregistering every matching runner
+        env:
+          REVIEW_HCLOUD_API_ROOT: https://api.hetzner.cloud/v1
+          REVIEW_GITHUB_API_ROOT: https://api.github.com
+          HCLOUD_TOKEN: ${{ secrets.HCLOUD_RUNNER_TOKEN }}
+          REVIEW_RUNNER_API_TOKEN: ${{ secrets.HCLOUD_RUNNER_GITHUB_PAT }}
+          REVIEW_REPOSITORY: ${{ github.repository }}
+          REVIEW_RUNNER_NAME: pr-review-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os, re, time, urllib.error, urllib.parse, urllib.request
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect)
+          deadline = time.monotonic() + 720
+          name = os.environ["REVIEW_RUNNER_NAME"]
+          repo = os.environ["REVIEW_REPOSITORY"]
+          if not re.fullmatch(r"pr-review-[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*", name):
+              raise RuntimeError("invalid review runner name")
+          if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or any(part in (".", "..") for part in repo.split("/")):
+              raise RuntimeError("invalid review repository")
+          repo = urllib.parse.quote(repo, safe="/")
+          def call(base, path, token, method="GET", absent=False):
+              remaining = deadline - time.monotonic()
+              if remaining <= 0:
+                  raise RuntimeError("runner cleanup deadline exceeded")
+              req = urllib.request.Request(base + path, method=method,
+                  headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+              try:
+                  with opener.open(req, timeout=min(10, remaining)) as response:
+                      body = response.read()
+                      return json.loads(body) if body else None
+              except urllib.error.HTTPError as error:
+                  if absent and error.code == 404:
+                      return None
+                  raise
+
+          def identity(value):
+              if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                  raise RuntimeError("invalid resource identity")
+              return value
+
+          cloud = os.environ["REVIEW_HCLOUD_API_ROOT"]
+          cloud_token = os.environ["HCLOUD_TOKEN"]
+          servers = call(cloud, "/servers?" + urllib.parse.urlencode({"name": name}), cloud_token)["servers"]
+          if not isinstance(servers, list) or len(servers) > 1:
+              raise RuntimeError("ambiguous server lookup")
+          if servers:
+              server = servers[0]
+              if server.get("name") != name:
+                  raise RuntimeError("server name mismatch")
+              server_id = identity(server.get("id"))
+              call(cloud, f"/servers/{server_id}", cloud_token, "DELETE", absent=True)
+              while call(cloud, f"/servers/{server_id}", cloud_token, absent=True) is not None:
+                  time.sleep(2)
+
+          # Registration removal starts only after the VM is confirmed absent.
+          github = os.environ["REVIEW_GITHUB_API_ROOT"]
+          github_token = os.environ["REVIEW_RUNNER_API_TOKEN"]
+          while True:
+              ids = []
+              for page in range(1, 11):
+                  rows = call(github, f"/repos/{repo}/actions/runners?per_page=100&page={page}", github_token)["runners"]
+                  if not isinstance(rows, list):
+                      raise RuntimeError("invalid runner page")
+                  for row in rows:
+                      if row.get("name") == name:
+                          ids.append(identity(row.get("id")))
+                  if len(rows) < 100:
+                      break
+              else:
+                  raise RuntimeError("runner pagination limit exceeded")
+              if not ids:
+                  break
+              for runner_id in ids:
+                  while True:
+                      try:
+                          call(github, f"/repos/{repo}/actions/runners/{runner_id}", github_token, "DELETE", absent=True)
+                          break
+                      except urllib.error.HTTPError as error:
+                          if error.code != 422:
+                              raise
+                          time.sleep(2)
+          print("Confirmed runner VM removal and deregistration.")
+          PYTHON

@@ -108,3 +108,48 @@ reviews — the YAML path works with automatic reviews turned off.
 - Your PR diff is fetched by Badger's runner with a short-lived, per-run
   credential scoped to the one repo; it is never executed.
 - Failed-run debug artifacts containing diff content are retained for 1 day.
+
+## Mediusfy organization reviews
+
+`org-pr-review.yml` is a public-compatible organization wrapper for the private
+review engine. It checks out only engine commit `ce25ac0`, with a separate
+read-only token; PR code is never checked out or executed. A second token can
+read contents and write reviews only in the calling repository. Reviews start
+when a same-repository PR is ready and remain comment-only. Forks are skipped.
+
+Call the wrapper at its verified full commit SHA and pass the five named
+organization secrets in `.github/workflows/review.yml`. Private callers use a disposable Hetzner review VM with API-only provisioning
+and verified teardown on `launcher`. Public callers use a fresh GitHub-hosted
+review worker, keeping public fork workflows away from secret-bearing
+self-hosted review machines.
+Rerun an entire failed workflow, never only its failed jobs. Existing CI remains
+responsible for building and testing each repository. The original customer
+`pr-review.yml` entry point is unchanged.
+
+Run `python3 -m unittest discover -s tests -v` after installing the pinned
+`requirements-dev.txt` test dependency, and run `actionlint -ignore 'label "launcher" is unknown' .github/workflows/*.yml`.
+
+The wrapper trusts the pinned engine and pinned actions with the job's named
+credentials. Limit the runner-management PAT to the managed repositories and
+necessary administration permissions, and rotate it regularly; token ownership
+and rotation remain operator responsibilities. The longer-term broker boundary
+is recorded in TECH_DEBT.md.
+
+An optional `HCLOUD_RUNNER_SSH_KEY` repository variable selects an approved
+operator SSH key. Unset means no SSH key is injected. VM names include the
+repository ID as well as the run ID and attempt, so cleanup never relies on
+run IDs being unique across repositories. CI runs actionlint as well as the
+HTTP and workflow contracts.
+
+Same-repository workflow authors are trusted with the named organization secrets,
+which are already available to these repositories. The App installation grants
+and cloud token permissions determine their actual reach; narrow target tokens
+do not constrain what a workflow author can do with the underlying secrets.
+
+A full rerun uses a new attempt name and does not recover an interrupted earlier
+teardown. To recover, first verify the original attempt has ended and its runner
+is idle, identify its exact `pr-review-REPOSITORY_ID-RUN_ID-ATTEMPT` name, delete
+only that VM in the configured Hetzner project, and confirm its server ID returns
+404 before deregistering every exact-name match in that repository's runner list
+(all pages). Record the original attempt and verification results; never remove
+a runner while its VM or review job is still active.
