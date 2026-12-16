@@ -128,3 +128,9 @@ responsible for building and testing each repository. The original customer
 
 Run `python3 -m unittest discover -s tests -v` after installing the pinned
 `requirements-dev.txt` test dependency, and run actionlint on both new workflows.
+
+The wrapper trusts the pinned engine and pinned actions with the job's named
+credentials. Limit the runner-management PAT to the managed repositories and
+necessary administration permissions, and rotate it regularly; token ownership
+and rotation remain operator responsibilities. The longer-term broker boundary
+is recorded in TECH_DEBT.md.
