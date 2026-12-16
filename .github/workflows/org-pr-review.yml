@@ -37,6 +37,7 @@ jobs:
           location: ${{ vars.HCLOUD_RUNNER_LOCATION || 'hel1' }}
           create_wait: 30
           image: ubuntu-24.04
+          ssh_key: ${{ vars.HCLOUD_RUNNER_SSH_KEY || '116385524' }}
           pre_runner_script: |
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
