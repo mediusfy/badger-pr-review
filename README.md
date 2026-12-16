@@ -108,3 +108,21 @@ reviews — the YAML path works with automatic reviews turned off.
 - Your PR diff is fetched by Badger's runner with a short-lived, per-run
   credential scoped to the one repo; it is never executed.
 - Failed-run debug artifacts containing diff content are retained for 1 day.
+
+## Mediusfy organization reviews
+
+`org-pr-review.yml` is a public-compatible organization wrapper for the private
+review engine. It checks out only engine commit `ce25ac0`, with a separate
+read-only token; PR code is never checked out or executed. A second token can
+read contents and write reviews only in the calling repository. Reviews start
+when a same-repository PR is ready and remain comment-only. Forks are skipped.
+
+Call the wrapper at its verified full commit SHA and pass the five named
+organization secrets in `.github/workflows/review.yml`. The review runs on a
+disposable VM; API-only provisioning and verified teardown run on `launcher`.
+Rerun an entire failed workflow, never only its failed jobs. Existing CI remains
+responsible for building and testing each repository. The original customer
+`pr-review.yml` entry point is unchanged.
+
+Run `python3 -m unittest discover -s tests -v` after installing the pinned
+`requirements-dev.txt` test dependency, and run actionlint on both new workflows.

@@ -1,0 +1,138 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = yaml.safe_load((ROOT / '.github/workflows/org-pr-review.yml').read_text())
+SCRIPT = WORKFLOW['jobs']['cleanup']['steps'][0]['run'].split("<<'PYTHON'\n", 1)[1].rsplit('\nPYTHON', 1)[0]
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_only_trusted_engine_is_executed_with_separate_tokens(self):
+        jobs = WORKFLOW['jobs']
+        self.assertIn('!github.event.pull_request.draft', jobs['create']['if'])
+        self.assertIn('head.repo.full_name == github.repository', jobs['create']['if'])
+        steps = jobs['review']['steps']
+        checkouts = [s for s in steps if s.get('uses', '').startswith('actions/checkout@')]
+        self.assertEqual(len(checkouts), 1)
+        checkout = checkouts[0]['with']
+        self.assertEqual(checkout['repository'], 'mediusfy/pr_pipeline')
+        self.assertRegex(checkout['ref'], r'^[0-9a-f]{40}$')
+        self.assertFalse(checkout['persist-credentials'])
+        tokens = [s['with'] for s in steps if s.get('uses', '').startswith('actions/create-github-app-token@')]
+        self.assertEqual(len(tokens), 2)
+        self.assertEqual(tokens[0]['repositories'], 'pr_pipeline')
+        self.assertEqual(tokens[0]['permission-contents'], 'read')
+        self.assertNotIn('permission-pull-requests', tokens[0])
+        self.assertEqual(tokens[1]['repositories'], '${{ github.event.repository.name }}')
+        self.assertEqual(tokens[1]['permission-pull-requests'], 'write')
+        run = steps[-1]
+        self.assertEqual(run['env']['PR_PIPELINE_DRY_RUN'], 'true')
+        self.assertEqual(run['env']['PR_PIPELINE_CORRECTIVE_FIX_ENABLED'], 'false')
+        self.assertIn('always()', jobs['cleanup']['if'])
+        self.assertEqual(jobs['cleanup']['runs-on'], 'launcher')
+        for job in jobs.values():
+            for step in job['steps']:
+                if 'uses' in step:
+                    self.assertRegex(step['uses'], r'@[0-9a-f]{40}$')
+                self.assertNotIn('${{', step.get('run', ''))
+
+    def cleanup(self, mode):
+        calls = []
+        removed = False
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def answer(self, code, body):
+                self.send_response(code)
+                self.end_headers()
+                self.wfile.write(json.dumps(body).encode())
+
+            def do_GET(self):
+                calls.append(('GET', self.path))
+                if self.path.startswith('/cloud/servers?'):
+                    rows = [{'id': 42, 'name': 'pr-review-test'}]
+                    if mode == 'absent':
+                        rows = []
+                    if mode == 'wrong-name':
+                        rows[0]['name'] = 'another-server'
+                    if mode == 'malformed-id':
+                        rows[0]['id'] = '42'
+                    self.answer(200, {'servers': rows})
+                elif self.path == '/cloud/servers/42':
+                    self.answer(503 if mode == 'verify-fails' else 404, {})
+                elif self.path.endswith('page=1'):
+                    rows = [{'id': i + 100, 'name': 'another-runner'} for i in range(100)]
+                    self.answer(200, {'runners': rows})
+                elif self.path.endswith('page=2'):
+                    self.answer(200, {'runners': [{'id': 9, 'name': 'pr-review-test'}]})
+                else:
+                    self.answer(500, {})
+
+            def do_DELETE(self):
+                nonlocal removed
+                calls.append(('DELETE', self.path))
+                if self.path == '/cloud/servers/42':
+                    removed = True
+                    self.answer(202, {})
+                elif self.path.endswith('/runners/9'):
+                    if mode != 'absent' and not removed:
+                        self.answer(500, {})
+                    else:
+                        self.answer(204, {})
+                else:
+                    self.answer(500, {})
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        base = f'http://127.0.0.1:{server.server_port}'
+        try:
+            env = dict(os.environ, HCLOUD_API=base + '/cloud', GITHUB_API=base + '/github',
+                       HCLOUD_TOKEN='test-only-cloud', RUNNER_TOKEN='test-only-runner',
+                       RUNNER_NAME='pr-review-test', REPOSITORY='acme/widgets', NO_PROXY='127.0.0.1')
+            result = subprocess.run([sys.executable, '-c', SCRIPT], env=env,
+                                    capture_output=True, text=True, timeout=15, check=False)
+        finally:
+            server.shutdown()
+            worker.join()
+            server.server_close()
+        return result, calls
+
+    def test_removal_is_confirmed_before_paginated_deregistration(self):
+        result, calls = self.cleanup('normal')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(calls.index(('GET', '/cloud/servers/42')),
+                        calls.index(('DELETE', '/github/repos/acme/widgets/actions/runners/9')))
+        self.assertIn(('GET', '/github/repos/acme/widgets/actions/runners?per_page=100&page=2'), calls)
+        self.assertNotIn('test-only-', result.stdout + result.stderr)
+
+    def test_absent_vm_still_removes_matching_registration(self):
+        result, calls = self.cleanup('absent')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(('DELETE', '/github/repos/acme/widgets/actions/runners/9'), calls)
+
+    def test_failed_vm_verification_preserves_registration(self):
+        result, calls = self.cleanup('verify-fails')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any('/runners' in path for _, path in calls))
+
+    def test_invalid_identity_never_deletes_a_resource(self):
+        for mode in ('wrong-name', 'malformed-id'):
+            with self.subTest(mode=mode):
+                result, calls = self.cleanup(mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(any(method == 'DELETE' for method, _ in calls))
+
+
+if __name__ == '__main__':
+    unittest.main()
