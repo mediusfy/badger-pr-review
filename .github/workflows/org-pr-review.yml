@@ -20,7 +20,7 @@ permissions:
 jobs:
   create:
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: launcher
+    runs-on: ${{ github.event.repository.private && 'launcher' || 'ubuntu-latest' }}
     timeout-minutes: 15
     outputs:
       label: ${{ steps.vm.outputs.label }}
@@ -97,7 +97,7 @@ jobs:
   cleanup:
     needs: [create, review]
     if: ${{ always() && contains(fromJSON('["success","failure","cancelled"]'), needs.create.result) }}
-    runs-on: launcher
+    runs-on: ${{ github.event.repository.private && 'launcher' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Verify VM removal before deregistering every matching runner

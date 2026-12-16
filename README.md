@@ -119,7 +119,9 @@ when a same-repository PR is ready and remain comment-only. Forks are skipped.
 
 Call the wrapper at its verified full commit SHA and pass the five named
 organization secrets in `.github/workflows/review.yml`. The review runs on a
-disposable VM; API-only provisioning and verified teardown run on `launcher`.
+disposable VM; API-only provisioning and verified teardown use `launcher` for private callers
+and GitHub-hosted runners for public callers, keeping public PRs off the
+persistent organization launcher.
 Rerun an entire failed workflow, never only its failed jobs. Existing CI remains
 responsible for building and testing each repository. The original customer
 `pr-review.yml` entry point is unchanged.

@@ -37,7 +37,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(run['env']['PR_PIPELINE_DRY_RUN'], 'true')
         self.assertEqual(run['env']['PR_PIPELINE_CORRECTIVE_FIX_ENABLED'], 'false')
         self.assertIn('always()', jobs['cleanup']['if'])
-        self.assertEqual(jobs['cleanup']['runs-on'], 'launcher')
+        self.assertEqual(jobs['cleanup']['runs-on'], jobs['create']['runs-on'])
+        self.assertIn("github.event.repository.private && 'launcher' || 'ubuntu-latest'",
+                      jobs['cleanup']['runs-on'])
         for job in jobs.values():
             for step in job['steps']:
                 if 'uses' in step:
