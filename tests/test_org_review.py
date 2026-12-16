@@ -64,21 +64,21 @@ class WorkflowTests(unittest.TestCase):
             def do_GET(self):
                 calls.append(('GET', self.path))
                 if self.path.startswith('/cloud/servers?'):
-                    rows = [{'id': 42, 'name': 'pr-review-test'}]
+                    rows = [{'id': 42, 'name': 'pr-review-123-456-1'}]
                     if mode == 'absent':
                         rows = []
                     if mode == 'wrong-name':
                         rows[0]['name'] = 'another-server'
-                    if mode == 'malformed-id':
-                        rows[0]['id'] = '42'
+                    if mode in ('malformed-id', 'boolean-id'):
+                        rows[0]['id'] = True if mode == 'boolean-id' else '42'
                     self.answer(200, {'servers': rows})
                 elif self.path == '/cloud/servers/42':
                     self.answer(503 if mode == 'verify-fails' else 404, {})
-                elif self.path.endswith('page=1'):
+                elif self.path.endswith('page=1') or (mode == 'page-limit' and '/runners?' in self.path):
                     rows = [{'id': i + 100, 'name': 'another-runner'} for i in range(100)]
                     self.answer(200, {'runners': rows})
                 elif self.path.endswith('page=2'):
-                    self.answer(200, {'runners': [{'id': 9, 'name': 'pr-review-test'}]})
+                    self.answer(200, {'runners': [{'id': 9, 'name': 'pr-review-123-456-1'}]})
                 else:
                     self.answer(500, {})
 
@@ -103,7 +103,7 @@ class WorkflowTests(unittest.TestCase):
         try:
             env = dict(os.environ, RUNNER_NAME='GitHub-hosted-runner', REVIEW_HCLOUD_API_ROOT=base + '/cloud', REVIEW_GITHUB_API_ROOT=base + '/github',
                        HCLOUD_TOKEN='test-only-cloud', REVIEW_RUNNER_API_TOKEN='test-only-runner',
-                       REVIEW_RUNNER_NAME='pr-review-test', REVIEW_REPOSITORY='acme/widgets', NO_PROXY='127.0.0.1')
+                       REVIEW_RUNNER_NAME='pr-review-123-456-1', REVIEW_REPOSITORY='acme/widgets', NO_PROXY='127.0.0.1')
             result = subprocess.run([sys.executable, '-c', SCRIPT], env=env,
                                     capture_output=True, text=True, timeout=15, check=False)
         finally:
@@ -130,8 +130,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(any('/runners' in path for _, path in calls))
 
+    def test_pagination_exhaustion_never_deregisters_partial_results(self):
+        result, calls = self.cleanup('page-limit')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('runner pagination limit exceeded', result.stderr)
+        self.assertFalse(any(method == 'DELETE' and '/runners/' in path for method, path in calls))
+
     def test_invalid_identity_never_deletes_a_resource(self):
-        for mode in ('wrong-name', 'malformed-id'):
+        for mode in ('wrong-name', 'malformed-id', 'boolean-id'):
             with self.subTest(mode=mode):
                 result, calls = self.cleanup(mode)
                 self.assertNotEqual(result.returncode, 0)

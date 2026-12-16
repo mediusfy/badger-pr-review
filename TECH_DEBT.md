@@ -7,3 +7,7 @@
 - **File/module:** `.github/workflows/org-pr-review.yml`, job credentials.
   **Complexity:** The pinned engine and token-minting steps share a disposable VM, while GitHub makes named workflow-call secrets available to the job context. Trusted engine code remains inside the credential trust boundary even though PR code is never executed.
   **Proposed refactoring:** Isolate token issuance from the review worker in a dedicated credential broker; retain separate source-read and target-review scopes. Runner-management tokens must be restricted to the managed repositories and rotated by their owner.
+
+- **File/module:** `.github/workflows/org-pr-review.yml`, cleanup pagination.
+  **Complexity:** Cleanup deliberately fails after ten full pages instead of deregistering from a partial inventory.
+  **Proposed refactoring:** Alert on registration growth and move to repository-specific runner groups or a durable cleanup worker before reaching 1000 registrations.

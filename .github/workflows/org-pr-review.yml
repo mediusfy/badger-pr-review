@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   create:
-    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    if: ${{ github.event_name == 'pull_request' && github.repository_owner == 'mediusfy' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ${{ github.event.repository.private && 'launcher' || 'ubuntu-latest' }}
     timeout-minutes: 15
     outputs:
@@ -32,12 +32,12 @@ jobs:
           mode: create
           github_token: ${{ secrets.HCLOUD_RUNNER_GITHUB_PAT }}
           hcloud_token: ${{ secrets.HCLOUD_RUNNER_TOKEN }}
-          name: pr-review-${{ github.run_id }}-${{ github.run_attempt }}
+          name: pr-review-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
           server_type: ${{ vars.HCLOUD_RUNNER_SERVER_TYPE || 'cpx32' }}
           location: ${{ vars.HCLOUD_RUNNER_LOCATION || 'hel1' }}
           create_wait: 30
           image: ubuntu-24.04
-          ssh_key: ${{ vars.HCLOUD_RUNNER_SSH_KEY || '116385524' }}
+          ssh_key: ${{ vars.HCLOUD_RUNNER_SSH_KEY || 'null' }}
           pre_runner_script: |
             export DEBIAN_FRONTEND=noninteractive
             apt-get update -qq
@@ -108,10 +108,10 @@ jobs:
           HCLOUD_TOKEN: ${{ secrets.HCLOUD_RUNNER_TOKEN }}
           REVIEW_RUNNER_API_TOKEN: ${{ secrets.HCLOUD_RUNNER_GITHUB_PAT }}
           REVIEW_REPOSITORY: ${{ github.repository }}
-          REVIEW_RUNNER_NAME: pr-review-${{ github.run_id }}-${{ github.run_attempt }}
+          REVIEW_RUNNER_NAME: pr-review-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           python3 - <<'PYTHON'
-          import json, os, time, urllib.error, urllib.parse, urllib.request
+          import json, os, re, time, urllib.error, urllib.parse, urllib.request
 
           class NoRedirect(urllib.request.HTTPRedirectHandler):
               def redirect_request(self, *args, **kwargs):
@@ -120,6 +120,12 @@ jobs:
           opener = urllib.request.build_opener(NoRedirect)
           deadline = time.monotonic() + 720
           name = os.environ["REVIEW_RUNNER_NAME"]
+          repo = os.environ["REVIEW_REPOSITORY"]
+          if not re.fullmatch(r"pr-review-[1-9][0-9]*-[1-9][0-9]*-[1-9][0-9]*", name):
+              raise RuntimeError("invalid review runner name")
+          if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo) or any(part in (".", "..") for part in repo.split("/")):
+              raise RuntimeError("invalid review repository")
+          repo = urllib.parse.quote(repo, safe="/")
           def call(base, path, token, method="GET", absent=False):
               remaining = deadline - time.monotonic()
               if remaining <= 0:
@@ -157,7 +163,6 @@ jobs:
           # Registration removal starts only after the VM is confirmed absent.
           github = os.environ["REVIEW_GITHUB_API_ROOT"]
           github_token = os.environ["REVIEW_RUNNER_API_TOKEN"]
-          repo = os.environ["REVIEW_REPOSITORY"]
           ids = []
           for page in range(1, 11):
               rows = call(github, f"/repos/{repo}/actions/runners?per_page=100&page={page}", github_token)["runners"]

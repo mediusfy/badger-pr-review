@@ -134,3 +134,9 @@ credentials. Limit the runner-management PAT to the managed repositories and
 necessary administration permissions, and rotate it regularly; token ownership
 and rotation remain operator responsibilities. The longer-term broker boundary
 is recorded in TECH_DEBT.md.
+
+An optional `HCLOUD_RUNNER_SSH_KEY` repository variable selects an approved
+operator SSH key. Unset means no SSH key is injected. VM names include the
+repository ID as well as the run ID and attempt, so cleanup never relies on
+run IDs being unique across repositories. CI runs actionlint as well as the
+HTTP and workflow contracts.
