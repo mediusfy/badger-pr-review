@@ -121,7 +121,9 @@ Call the wrapper at its verified full commit SHA and pass the five named
 organization secrets in `.github/workflows/review.yml`. Private callers use a disposable Hetzner review VM with API-only provisioning
 and verified teardown on `launcher`, or, when the organization variable
 `ORG_REVIEW_RUNNER_POOL` names a shared pool such as `hetzner-x64`, a runner from
-that pool (rebuilt from a snapshot between jobs) with no per-run VM. Public callers use a fresh GitHub-hosted
+that pool (rebuilt from a snapshot between jobs) with no per-run VM. To go back, delete the org variable and check
+that no calling repository sets its own `ORG_REVIEW_RUNNER_POOL`, which would
+override it. Public callers use a fresh GitHub-hosted
 review worker, keeping public fork workflows away from secret-bearing
 self-hosted review machines.
 Rerun an entire failed workflow, never only its failed jobs. Existing CI remains
