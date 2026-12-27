@@ -33,8 +33,10 @@ jobs:
           github_token: ${{ secrets.HCLOUD_RUNNER_GITHUB_PAT }}
           hcloud_token: ${{ secrets.HCLOUD_RUNNER_TOKEN }}
           name: pr-review-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
-          server_type: ${{ vars.HCLOUD_RUNNER_SERVER_TYPE || 'cpx32' }}
-          location: ${{ vars.HCLOUD_RUNNER_LOCATION || 'hel1' }}
+          # cx33 in nbg1, the same defaults as pr_pipeline's own runner jobs. The review only waits on LLM calls, so the
+          # 4x pricier cpx32 bought nothing (EUR/hour, June 2026 list: cx33 0.0136, cpx32 0.0569); every run bills a full hour.
+          server_type: ${{ vars.HCLOUD_RUNNER_SERVER_TYPE || 'cx33' }}
+          location: ${{ vars.HCLOUD_RUNNER_LOCATION || 'nbg1' }}
           create_wait: 30
           image: ubuntu-24.04
           ssh_key: ${{ vars.HCLOUD_RUNNER_SSH_KEY || 'null' }}
