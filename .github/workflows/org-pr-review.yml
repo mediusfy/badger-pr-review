@@ -19,7 +19,10 @@ permissions:
 
 jobs:
   create:
-    if: ${{ github.event.repository.private && github.event_name == 'pull_request' && github.repository_owner == 'mediusfy' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    # Skipped when the org variable ORG_REVIEW_RUNNER_POOL names a shared runner pool (for example hetzner-x64,
+    # served by infrastructure's ci-runner-scaler): the review then runs there, and the scaler rebuilds the server
+    # from a snapshot before any other job gets it. Delete the variable to go back to one VM per run.
+    if: ${{ vars.ORG_REVIEW_RUNNER_POOL == '' && github.event.repository.private && github.event_name == 'pull_request' && github.repository_owner == 'mediusfy' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: launcher
     timeout-minutes: 15
     outputs:
@@ -51,8 +54,9 @@ jobs:
       ${{ always() && !cancelled() && github.event_name == 'pull_request' &&
       github.repository_owner == 'mediusfy' && !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (!github.event.repository.private || (needs.create.result == 'success' && needs.create.outputs.label != '')) }}
-    runs-on: ${{ github.event.repository.private && needs.create.outputs.label || 'ubuntu-latest' }}
+      (!github.event.repository.private || vars.ORG_REVIEW_RUNNER_POOL != '' ||
+      (needs.create.result == 'success' && needs.create.outputs.label != '')) }}
+    runs-on: ${{ github.event.repository.private && (vars.ORG_REVIEW_RUNNER_POOL || needs.create.outputs.label) || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - name: Initialize the disposable runner home
