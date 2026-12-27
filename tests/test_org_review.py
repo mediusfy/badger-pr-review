@@ -47,7 +47,10 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(jobs['create']['runs-on'], 'launcher')
         self.assertIn('github.event.repository.private &&', jobs['create']['if'])
         self.assertIn("needs.create.outputs.label != ''", jobs['review']['if'])
-        self.assertIn("needs.create.outputs.label || 'ubuntu-latest'", jobs['review']['runs-on'])
+        self.assertIn("(vars.ORG_REVIEW_RUNNER_POOL || needs.create.outputs.label) || 'ubuntu-latest'", jobs['review']['runs-on'])
+        # A shared pool replaces the per-run VM: create (and so cleanup) is skipped, review still runs.
+        self.assertTrue(jobs['create']['if'].startswith("${{ vars.ORG_REVIEW_RUNNER_POOL == '' &&"))
+        self.assertIn("vars.ORG_REVIEW_RUNNER_POOL != ''", jobs['review']['if'])
         self.assertIn('!cancelled()', jobs['review']['if'])
         for job in jobs.values():
             for step in job['steps']:

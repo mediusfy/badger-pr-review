@@ -19,7 +19,10 @@ permissions:
 
 jobs:
   create:
-    if: ${{ github.event.repository.private && github.event_name == 'pull_request' && github.repository_owner == 'mediusfy' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
+    # Skipped when the org variable ORG_REVIEW_RUNNER_POOL names a shared runner pool (for example hetzner-x64,
+    # served by infrastructure's ci-runner-scaler): the review then runs there, and the scaler rebuilds the server
+    # from a snapshot before any other job gets it. Delete the variable to go back to one VM per run.
+    if: ${{ vars.ORG_REVIEW_RUNNER_POOL == '' && github.event.repository.private && github.event_name == 'pull_request' && github.repository_owner == 'mediusfy' && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: launcher
     timeout-minutes: 15
     outputs:
@@ -33,8 +36,10 @@ jobs:
           github_token: ${{ secrets.HCLOUD_RUNNER_GITHUB_PAT }}
           hcloud_token: ${{ secrets.HCLOUD_RUNNER_TOKEN }}
           name: pr-review-${{ github.repository_id }}-${{ github.run_id }}-${{ github.run_attempt }}
-          server_type: ${{ vars.HCLOUD_RUNNER_SERVER_TYPE || 'cpx32' }}
-          location: ${{ vars.HCLOUD_RUNNER_LOCATION || 'hel1' }}
+          # cx33 in nbg1, the same defaults as pr_pipeline's own runner jobs. The review only waits on LLM calls, so the
+          # 4x pricier cpx32 bought nothing (EUR/hour, June 2026 list: cx33 0.0136, cpx32 0.0569); every run bills a full hour.
+          server_type: ${{ vars.HCLOUD_RUNNER_SERVER_TYPE || 'cx33' }}
+          location: ${{ vars.HCLOUD_RUNNER_LOCATION || 'nbg1' }}
           create_wait: 30
           image: ubuntu-24.04
           ssh_key: ${{ vars.HCLOUD_RUNNER_SSH_KEY || 'null' }}
@@ -49,8 +54,9 @@ jobs:
       ${{ always() && !cancelled() && github.event_name == 'pull_request' &&
       github.repository_owner == 'mediusfy' && !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (!github.event.repository.private || (needs.create.result == 'success' && needs.create.outputs.label != '')) }}
-    runs-on: ${{ github.event.repository.private && needs.create.outputs.label || 'ubuntu-latest' }}
+      (!github.event.repository.private || vars.ORG_REVIEW_RUNNER_POOL != '' ||
+      (needs.create.result == 'success' && needs.create.outputs.label != '')) }}
+    runs-on: ${{ github.event.repository.private && (vars.ORG_REVIEW_RUNNER_POOL || needs.create.outputs.label) || 'ubuntu-latest' }}
     timeout-minutes: 25
     steps:
       - name: Initialize the disposable runner home
