@@ -58,6 +58,16 @@ class WorkflowTests(unittest.TestCase):
                     self.assertRegex(step['uses'], r'@[0-9a-f]{40}$')
                 self.assertNotIn('${{', step.get('run', ''))
 
+    def test_token_ceilings_come_from_variables(self):
+        env = WORKFLOW['jobs']['review']['steps'][-1]['env']
+        for name in (
+            'PR_PIPELINE_MAX_TOKENS_PER_RUN',
+            'PR_PIPELINE_WARN_TOKENS_PER_RUN',
+            'PR_PIPELINE_HARD_MAX_TOKENS_PER_RUN',
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(env[name], '${{ vars.%s }}' % name)
+
     def cleanup(self, mode):
         calls = []
         removed = False
