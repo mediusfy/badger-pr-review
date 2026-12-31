@@ -126,6 +126,13 @@ that no calling repository sets its own `ORG_REVIEW_RUNNER_POOL`, which would
 override it. Public callers use a fresh GitHub-hosted
 review worker, keeping public fork workflows away from secret-bearing
 self-hosted review machines.
+
+The per-review token ceilings come from the variables `PR_PIPELINE_MAX_TOKENS_PER_RUN`
+(soft: the review is still posted), `PR_PIPELINE_WARN_TOKENS_PER_RUN` and
+`PR_PIPELINE_HARD_MAX_TOKENS_PER_RUN` (hard stop). Unset, the engine uses 1,000,000,
+75% of the soft ceiling and twice the soft ceiling. A repository variable overrides
+the organization one.
+
 Rerun an entire failed workflow, never only its failed jobs. Existing CI remains
 responsible for building and testing each repository. The original customer
 `pr-review.yml` entry point is unchanged.

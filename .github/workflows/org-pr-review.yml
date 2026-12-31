@@ -104,6 +104,10 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_PIPELINE_DRY_RUN: 'true'
           PR_PIPELINE_CORRECTIVE_FIX_ENABLED: 'false'
+          # Per-review token ceilings. Unset variables arrive empty and the engine keeps its defaults.
+          PR_PIPELINE_MAX_TOKENS_PER_RUN: ${{ vars.PR_PIPELINE_MAX_TOKENS_PER_RUN }}
+          PR_PIPELINE_WARN_TOKENS_PER_RUN: ${{ vars.PR_PIPELINE_WARN_TOKENS_PER_RUN }}
+          PR_PIPELINE_HARD_MAX_TOKENS_PER_RUN: ${{ vars.PR_PIPELINE_HARD_MAX_TOKENS_PER_RUN }}
         run: uv run --no-sync --no-build python tools/run_crew.py
 
   cleanup:
